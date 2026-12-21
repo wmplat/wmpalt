@@ -1,1 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>西瓜評論任務系統</title>
+  <script src="https://tailwindcss.com"></script>
+  <script src="https://unpkg.com"></script>
+  <script charset="utf-8" src="https://line-scdn.net"></script>
+  <style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f3f4f6}canvas{touch-action:none}</style>
+</head>
+<body class="text-gray-800">
+<div id="app" class="max-w-md mx-auto min-h-screen bg-gray-50 shadow-sm relative pb-24">
+  <div v-if="loading" class="fixed inset-0 bg-white z-50 flex flex-col items-center justify-center p-6 text-center">
+    <div class="animate-spin rounded-full h-10 w-10 border-4 border-emerald-500 border-t-transparent mb-3"></div>
+    <p class="text-sm text-gray-600 font-medium">{{ loadingText }}</p>
+    <p v-if="errorMsg" class="text-xs text-red-500 mt-3 break-all">{{ errorMsg }}</p>
+  </div>
 
+  <header class="bg-emerald-600 text-white px-4 py-3 sticky top-0 z-30 flex justify-between items-center shadow">
+    <span class="text-lg font-bold">🍉 西瓜評論任務系統</span>
+    <div class="flex items-center space-x-2">
+      <button v-if="user && user.role === 'admin'" @click="activeTab = activeTab === 'admin' ? 'home' : 'admin'" class="bg-amber-400 text-gray-900 text-xs font-bold px-2.5 py-1.5 rounded-full shadow">
+        {{ activeTab === 'admin' ? '返回前台' : '⚙️ 管理後台' }}
+      </button>
+      <img v-if="profile.pictureUrl" :src="profile.pictureUrl" class="w-7 h-7 rounded-full border border-white" />
+    </div>
+  </header>
+
+  <div v-if="authStatus === 'unregistered'" class="p-4">
+    <div class="bg-white rounded-2xl p-5 shadow-sm border space-y-3">
+      <h2 class="text-lg font-bold">歡迎加入接案夥伴註冊</h2>
+      <p class="text-xs text-gray-500">請填寫基本資訊與常用執行帳號，送出後由管理員審核開通。</p>
+      <div><label class="block text-xs font-semibold mb-1">LINE 顯示名稱</label><input type="text" :value="profile.displayName" disabled class="w-full bg-gray-100 border rounded-lg px-3 py-2 text-sm text-gray-500" /></div>
+      <div><label class="block text-xs font-semibold mb-1">真實姓名 *</label><input v-model="regForm.realName" type="text" placeholder="請輸入與證件及收款帳戶一致之本名" class="w-full border rounded-lg px-3 py-2 text-sm" /></div>
+      <div class="pt-2 border-t space-y-2">
+        <p class="text-xs font-bold text-emerald-700">📌 綁定第一組接案帳號（開通後可再新增多組）</p>
+        <div class="grid grid-cols-2 gap-2">
+          <select v-model="regForm.platform" class="border rounded-lg px-2 py-2 text-sm bg-white"><option value="Google Maps">Google Maps</option><option value="Threads">Threads</option><option value="Instagram">Instagram</option><option value="Facebook">Facebook</option></select>
+          <input v-model="regForm.accountName" type="text" placeholder="帳號顯示名稱 *" class="border rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <input v-model="regForm.profileUrl" type="url" placeholder="主頁連結（選填）" class="w-full border rounded-lg px-3 py-2 text-sm" />
+        <input v-model="regForm.regions" type="text" placeholder="主要可接案縣市（例如：雙北、台中）" class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-3">
+        <label class="flex items-start space-x-2 cursor-pointer">
+          <input v-model="regForm.agreeTax" type="checkbox" class="mt-1 rounded text-emerald-600" />
+          <span class="text-xs text-gray-700 leading-relaxed">我確認填寫之「真實姓名」與本人證件及收款帳戶一致，並<strong>同意配合後續稅務申報作業，依規定填寫勞務報酬單及提供相關申報資料</strong>。</span>
+        </label>
+      </div>
+      <button @click="submitRegister" class="w-full bg-emerald-600 text-white font-bold py-3 rounded-xl shadow">送出註冊申請</button>
+    </div>
+  </div>
+
+  <div v-else-if="authStatus === 'pending'" class="p-6 text-center mt-10">
+    <div class="bg-white rounded-2xl p-6 shadow-sm">
+      <div class="text-4xl mb-3">⏳</div><h2 class="text-lg font-bold mb-2">資料審核中</h2>
+      <p class="text-sm text-gray-600 mb-4">您好，<strong>{{ user?.realName }}</strong>！審核通過後將開放線上合約簽署與接案功能。</p>
+      <button @click="initApp" class="bg-gray-100 text-gray-700 text-xs font-semibold px-4 py-2 rounded-lg">重新整理狀態</button>
+    </div>
+  </div>
+
+  <div v-else-if="authStatus === 'need_sign'" class="p-4">
+    <div class="bg-white rounded-2xl p-5 shadow-sm space-y-3">
+      <h2 class="text-lg font-bold">✍️ 合作契約暨平台使用條款簽署</h2>
+      <p class="text-xs text-emerald-600 font-semibold">恭喜通過初審！請完整閱讀以下三份契約條款，並於下方親筆簽名以啟用帳號。</p>
+      <div class="h-64 overflow-y-auto bg-gray-50 border rounded-xl p-3.5 text-xs text-gray-700 leading-relaxed space-y-3">
+        <div class="border-b pb-2">
+          <p class="font-bold text-sm text-gray-900">【一】合作與保密契約書（口碑行銷寫手）</p>
+          <p>立約人｜甲方（案件提供方）：<strong>陳辰恩</strong> ／ 乙方（合作寫手）：<strong>{{ user?.realName }}</strong></p>
+          <p>雙方就口碑行銷、社群推廣及相關網路行銷合作事宜，本於誠信原則訂立本契約，條款如下：</p>
+          <p><strong>第一條｜合作內容</strong><br>1. 甲方提供各類口碑行銷、評論推廣及社群互動案件予乙方參與。<br>2. 乙方可自由決定是否參與個別案件，甲方不保證案件數量或固定收入。<br>3. 各案件之內容、報酬、期限及驗收標準，以甲方公告或通知為準。<br>4. 雙方為合作關係，非僱傭關係，乙方無固定工時與地點限制；本合作採按件計酬制。</p>
+          <p><strong>第二條｜乙方義務</strong><br>1. 依案件要求完成指定任務（留言、評論、按讚、分享、發文等）並提供完成證明（截圖、連結等）。<br>2. 不得重複執行任務以重複請領報酬、不得刪除或修改已完成之任務成果。<br>3. 不得提供不實資料或冒用他人身份、不得外洩案件、報酬或客戶資訊；無法如期完成應主動通知甲方。</p>
+          <p><strong>第三條｜報酬與結算方式</strong><br>1. 各案件報酬以甲方公告為準，驗收通過後計入結算，採累計方式結算並定期撥款。<br>2. （一）匯款與手續費：每次撥款將扣除匯款手續費新台幣 30 元，相關補貼或減免依甲方公告為準。<br>3. （二）付款方式：透過 iPASS 一卡通或甲方指定方式撥付，乙方須提供正確收款資訊，錯誤造成之損失由乙方自行負責。<br>4. （三）結算規則：未通過驗收之任務不計入報酬；結算結果以甲方紀錄為準，疑義需於七日內提出。<br>5. （四）稅務申報與勞報單：為配合稅務法規及財務作業規範，乙方同意依甲方通知填寫勞務報酬單，並提供身分證件影本、戶籍地址及相關申報所需資料，方得辦理後續請款與所得申報。</p>
+          <p><strong>第四條｜違約與終止</strong><br>如乙方有未完成任務或失聯、重複請領報酬、刪除任務成果、外洩資訊、冒用或不實資料、影響品牌形象或違反法令等情形，甲方得終止合作且不予支付報酬，造成損害者應負賠償責任。</p>
+          <p><strong>第五條｜保密條款</strong>：乙方對所有非公開資訊負永久保密義務，合作終止後仍有效。<br><strong>第六條｜智慧財產權</strong>：任務完成並結算後之內容使用權，依甲方或客戶需求使用。<br><strong>第七條｜免責聲明</strong>：甲方不保證固定收入或接案數量，案件變動不負賠償責任。<br><strong>第八條｜其他</strong>：本契約自簽署或同意後生效，未盡事宜另行協議。</p>
+        </div>
+
+        <div class="border-b pb-2">
+          <p class="font-bold text-sm text-gray-900">【二】Writer 任務平台｜合作與使用條款</p>
+          <p>乙方使用本平台或接取任務，即視為同意以下條款：<br>
+          <strong>第一條｜平台性質</strong>：本平台提供任務媒合與管理服務，非僱傭或派遣關係；乙方可自由接取或拒絕任務，平台不保證任務數量或收入。<br>
+          <strong>第二條｜任務制度</strong>：每一任務為獨立合作單位，接取即視為同意規則，須依規定完成並提交成果；內容與驗收以系統公告為準，平台保留隨時修改或終止任務之權利。<br>
+          <strong>第三條｜任務規範</strong>：依規定完成互動任務，不得重複領取報酬、不得刪除或修改成果、不得使用假資料或冒用帳號、不得外洩平台資訊。<br>
+          <strong>第四條｜報酬與結算</strong>：驗收通過後納入累計結算，每次撥款扣除匯款手續費新台幣 30 元，透過 iPASS 一卡通或指定方式撥付，需提供正確收款資料。<br>
+          <strong>第五條｜違規處理</strong>：違規行為（含失聯、作弊、刪文、外洩資訊等），平台可採取取消報酬、暫停任務權限或停用帳號。<br>
+          <strong>第六條｜保密與資料</strong>：乙方不得外洩平台或任務相關資訊，違者永久停權。<br>
+          <strong>第七條｜條款調整</strong>：平台保留隨時修改條款之權利，公告後即生效。<br>
+          <strong>第八條｜免責</strong>：平台不保證收入或接案量，亦不負第三方造成之損失。<br>
+          <strong>第九條｜生效</strong>：乙方接取任務即視為同意本條款。</p>
+        </div>
+
+        <div>
+          <p class="font-bold text-sm text-gray-900">【三】Writer 平台合作與保密合作契約</p>
+          <p>立契約人（以下簡稱「Writer」）與平台方（以下簡稱「平台」）雙方，就 Writer 於平台提供寫作服務一事，達成以下協議：<br>
+          <strong>第一條 合作內容</strong>：Writer 同意依平台指派之案件進行寫作，並按約定時間交付作品。<br>
+          <strong>第二條 保密義務</strong>：Writer 對於因合作而知悉之平台營運資訊、客戶資料、案件內容等，負有保密義務，未經平台同意不得對外揭露。<br>
+          <strong>第三條 智慧財產權</strong>：Writer 交付之作品，其著作財產權歸屬依雙方個案約定；未特別約定者，平台取得於平台內使用之授權。<br>
+          <strong>第四條 違約責任</strong>：Writer 若違反本契約，平台得終止合作並請求損害賠償。<br>
+          <strong>第五條 其他</strong>：本契約未盡事宜，雙方另行協議。</p>
+        </div>
+
+        <div class="bg-white p-2.5 rounded border text-gray-800">
+          <p><strong>簽署確認欄：</strong></p>
+          <p>甲方：陳辰恩</p>
+          <p>乙方：{{ user?.realName }}（於下方親筆簽名確認一併簽署上述三份契約）</p>
+          <p>簽署日期：{{ new Date().toLocaleDateString('zh-TW') }}</p>
+        </div>
+      </div>
+      <div>
+        <div class="flex justify-between items-center mb-1"><span class="text-xs font-bold">請於下方框內簽寫「中文正楷全名」：</span><button @click="clearCanvas" type="button" class="text-xs text-red-500 underline">清除重簽</button></div>
+        <canvas ref="sigCanvas" width="320" height="140" class="w-full border-2 border-dashed border-gray-300 rounded-xl bg-white"></canvas>
+      </div>
+      <button @click="submitSignature" class="w-full bg-emerald-600 text-white font-bold py-3 rounded-xl shadow">確認簽署並開通權限</button>
+    </div>
+  </div>
+  <div v-else-if="authStatus === 'approved'">
+    <div v-if="activeTab === 'home'" class="p-4 space-y-4">
+      <div class="bg-gradient-to-r from-emerald-600 to-teal-500 rounded-2xl p-4 text-white shadow">
+        <p class="text-xs opacity-90">歡迎回來，接案夥伴</p><h2 class="text-xl font-bold">{{ user.realName }}</h2>
+        <div class="mt-3 flex space-x-2 text-xs"><span class="bg-white/20 px-2.5 py-1 rounded-full">綁定帳號：{{ accounts.length }} 組</span><span class="bg-white/20 px-2.5 py-1 rounded-full">待處理任務：{{ pendingTaskCount }} 筆</span></div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <button @click="activeTab = 'assign'" class="bg-white p-3.5 rounded-xl shadow-sm border text-left relative">
+          <span v-if="pendingAcceptCount > 0" class="absolute top-2 right-2 bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">{{ pendingAcceptCount }}</span>
+          <div class="text-xl mb-1">📩</div><div class="text-sm font-bold">新派發任務</div><div class="text-xs text-gray-500">點擊確認接單</div>
+        </button>
+        <button @click="activeTab = 'tasks'" class="bg-white p-3.5 rounded-xl shadow-sm border text-left relative">
+          <span v-if="rejectedCount > 0" class="absolute top-2 right-2 bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">退回 {{ rejectedCount }}</span>
+          <div class="text-xl mb-1">📝</div><div class="text-sm font-bold">我的任務回報</div><div class="text-xs text-gray-500">複製文案與交件</div>
+        </button>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border space-y-3">
+        <h3 class="text-sm font-bold">📌 系統最新公告</h3>
+        <div v-if="announcements.length === 0" class="text-xs text-gray-400 text-center py-4">目前無最新公告</div>
+        <div v-for="ann in announcements" :key="ann.id" class="border-b last:border-b-0 pb-3 last:pb-0">
+          <div class="flex justify-between items-center mb-1"><span class="text-sm font-bold text-emerald-700">{{ ann.title }}</span><span class="text-[11px] text-gray-400">{{ ann.updatedAt }}</span></div>
+          <p class="text-xs text-gray-600 whitespace-pre-line leading-relaxed">{{ ann.content }}</p>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="activeTab === 'assign'" class="p-4 space-y-3">
+      <h2 class="text-base font-bold">📩 指派給我的新任務（{{ pendingAcceptCount }}）</h2>
+      <div v-if="pendingAcceptTasks.length === 0" class="bg-white rounded-2xl p-8 text-center text-xs text-gray-400">目前沒有待確認的新派單喔！</div>
+      <div v-for="t in pendingAcceptTasks" :key="t.taskId" class="bg-white rounded-2xl p-4 shadow-sm border space-y-2.5">
+        <div class="flex justify-between items-start">
+          <div><span class="text-[11px] bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded">{{ t.platform }}</span><h3 class="text-base font-bold mt-1">{{ t.storeName }}</h3></div>
+          <span class="text-base font-extrabold text-emerald-600">${{ t.reward }}</span>
+        </div>
+        <div class="text-xs text-gray-600 bg-gray-50 p-2.5 rounded-lg"><p>指定執行帳號：<strong>{{ getAccountName(t.accountId) }}</strong></p><p>回報期限：<span class="text-red-500 font-medium">{{ t.deadline }}</span></p></div>
+        <div class="grid grid-cols-2 gap-2">
+          <button @click="changeTaskStatus(t.taskId, 'rejected_by_user')" class="py-2 rounded-xl border text-xs font-bold text-gray-600">無法配合</button>
+          <button @click="changeTaskStatus(t.taskId, 'assigned')" class="py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow">接受任務</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="activeTab === 'tasks'" class="p-4 space-y-3">
+      <h2 class="text-base font-bold">📝 我的任務清單</h2>
+      <div class="flex space-x-1.5 overflow-x-auto pb-1">
+        <button @click="taskFilter = 'active'" :class="['px-3 py-1.5 rounded-full text-xs font-bold', taskFilter === 'active' ? 'bg-emerald-600 text-white' : 'bg-white border']">進行中 / 被退回</button>
+        <button @click="taskFilter = 'submitted'" :class="['px-3 py-1.5 rounded-full text-xs font-bold', taskFilter === 'submitted' ? 'bg-emerald-600 text-white' : 'bg-white border']">已回報待審</button>
+        <button @click="taskFilter = 'approved'" :class="['px-3 py-1.5 rounded-full text-xs font-bold', taskFilter === 'approved' ? 'bg-emerald-600 text-white' : 'bg-white border']">已通過</button>
+      </div>
+      <div v-if="filteredTasks.length === 0" class="bg-white rounded-2xl p-8 text-center text-xs text-gray-400">此分類目前沒有任務</div>
+      <div v-for="t in filteredTasks" :key="t.taskId" :class="['bg-white rounded-2xl p-4 shadow-sm border space-y-2.5', t.status === 'rejected' ? 'border-red-400 ring-1 ring-red-200' : '']">
+        <div class="flex justify-between items-start">
+          <div><span v-if="t.status === 'rejected'" class="text-[11px] bg-red-500 text-white font-bold px-2 py-0.5 rounded mr-1">⚠️ 被退回</span><span class="text-[11px] bg-gray-100 text-gray-700 font-bold px-2 py-0.5 rounded">{{ t.platform }} · {{ getAccountName(t.accountId) }}</span><h3 class="text-base font-bold mt-1">{{ t.storeName }}</h3></div>
+          <span class="text-base font-extrabold text-emerald-600">${{ t.reward }}</span>
+        </div>
+        <div v-if="t.status === 'rejected'" class="bg-red-50 text-red-700 text-xs p-2.5 rounded-lg"><strong>退回原因：</strong>{{ t.rejectReason }}</div>
+        <div class="bg-gray-50 p-3 rounded-xl space-y-2">
+          <div class="flex justify-between items-center"><span class="text-xs font-bold text-gray-600">指定評論／貼文內容：</span><button @click="copyText(t.commentText)" class="text-xs bg-emerald-600 text-white px-2.5 py-0.5 rounded">一鍵複製</button></div>
+          <p class="text-xs text-gray-800 bg-white p-2 rounded border whitespace-pre-line">{{ t.commentText }}</p>
+          <div class="flex justify-between items-center pt-1"><a :href="t.targetUrl" target="_blank" class="text-xs text-blue-600 underline font-bold">🔗 點此開啟目標店家</a><span class="text-[11px] text-gray-400">期限：{{ t.deadline }}</span></div>
+        </div>
+        <div v-if="t.status === 'assigned' || t.status === 'rejected'" class="pt-1 space-y-2">
+          <input v-model="t.tempProof" type="text" placeholder="請貼上完成評論網址或截圖雲端連結" class="w-full border rounded-lg px-3 py-2 text-xs" />
+          <button @click="submitTaskProof(t)" class="w-full bg-emerald-600 text-white font-bold py-2 rounded-xl text-xs shadow">送出任務回報</button>
+        </div>
+        <div v-else class="text-xs text-gray-500">狀態：{{ statusLabel(t.status) }}</div>
+      </div>
+    </div>
+
+    <div v-if="activeTab === 'accounting'" class="p-4 space-y-4">
+      <div class="bg-white rounded-2xl p-4 shadow-sm border">
+        <div class="flex justify-between items-center mb-3"><h2 class="text-base font-bold">💰 收益與請款統計</h2><button v-if="unclaimedAmount > 0" @click="handleRequestPayout" class="bg-emerald-600 text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow">申請請款 (${{ unclaimedAmount }})</button></div>
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-emerald-50 p-3 rounded-xl"><p class="text-[11px] text-gray-500">可請款</p><p class="text-lg font-extrabold text-emerald-600">${{ unclaimedAmount }}</p></div>
+          <div class="bg-amber-50 p-3 rounded-xl"><p class="text-[11px] text-gray-500">請款中</p><p class="text-lg font-extrabold text-amber-600">${{ claimingAmount }}</p></div>
+          <div class="bg-gray-100 p-3 rounded-xl"><p class="text-[11px] text-gray-500">已支付</p><p class="text-lg font-extrabold text-gray-700">${{ paidAmount }}</p></div>
+        </div>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border space-y-2">
+        <h3 class="text-sm font-bold">已通過任務明細</h3>
+        <div v-if="approvedTasks.length === 0" class="text-xs text-gray-400 text-center py-6">尚無已通過紀錄</div>
+        <div v-for="t in approvedTasks" :key="t.taskId" class="flex justify-between items-center py-2.5 border-b last:border-b-0 text-xs">
+          <div><p class="font-bold">{{ t.storeName }}</p><p class="text-[11px] text-gray-400">{{ t.platform }} · {{ t.updatedAt }}</p></div>
+          <div class="text-right"><p class="font-bold">${{ t.reward }}</p><span class="text-[10px] text-gray-500">{{ payoutLabel(t.payoutStatus) }}</span></div>
+        </div>
+      </div>
+    </div>
+    <div v-if="activeTab === 'profile'" class="p-4 space-y-4">
+      <div class="bg-white rounded-2xl p-4 shadow-sm border space-y-3">
+        <div class="flex justify-between items-center"><h2 class="text-base font-bold">👤 我的執行帳號（{{ accounts.length }}）</h2><button @click="showAddAccount = !showAddAccount" class="text-xs bg-emerald-600 text-white px-3 py-1 rounded-lg font-bold">{{ showAddAccount ? '取消' : '+ 新增帳號' }}</button></div>
+        <div v-if="showAddAccount" class="bg-gray-50 p-3 rounded-xl space-y-2 border">
+          <select v-model="newAcc.platform" class="w-full border rounded-lg px-2 py-1.5 text-xs bg-white"><option value="Google Maps">Google Maps</option><option value="Threads">Threads</option><option value="Instagram">Instagram</option><option value="Facebook">Facebook</option></select>
+          <input v-model="newAcc.accountName" type="text" placeholder="帳號顯示名稱 *" class="w-full border rounded-lg px-2.5 py-1.5 text-xs" />
+          <input v-model="newAcc.regions" type="text" placeholder="可接案地區" class="w-full border rounded-lg px-2.5 py-1.5 text-xs" />
+          <button @click="submitNewAccount" class="w-full bg-emerald-600 text-white py-2 rounded-lg text-xs font-bold">儲存新帳號</button>
+        </div>
+        <div v-for="acc in accounts" :key="acc.accountId" class="flex justify-between items-center p-3 bg-gray-50 rounded-xl border">
+          <div><span class="text-[10px] bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded">{{ acc.platform }}</span><p class="text-sm font-bold mt-0.5">{{ acc.accountName }}</p><p class="text-[11px] text-gray-500">地區：{{ acc.regions || '不限' }}</p></div>
+          <button @click="handleToggleAccount(acc)" :class="['text-xs font-bold px-2.5 py-1 rounded-full', String(acc.canTakeTask) === 'true' ? 'bg-emerald-600 text-white' : 'bg-gray-300 text-gray-600']">{{ String(acc.canTakeTask) === 'true' ? '接案中' : '已暫停' }}</button>
+        </div>
+      </div>
+      <div class="bg-white rounded-2xl p-4 shadow-sm border space-y-2">
+        <h3 class="text-sm font-bold">📖 接案作業與結帳規則</h3>
+        <ul class="text-xs text-gray-600 space-y-2 list-disc pl-4 leading-relaxed">
+          <li><strong>接單確認：</strong>收到派單後，請於「新派單」點擊接受任務，再依指定內容執行。</li>
+          <li><strong>任務回報：</strong>執行完畢請貼上公開網址或截圖連結送出審核；遭退回請修正重送。</li>
+          <li><strong>結帳請款：</strong>審核通過金額將累計於「我的結帳」，每次撥款扣除匯款手續費 30 元（透過 iPASS 一卡通或指定方式撥付）。</li>
+          <li><strong>稅務規範：</strong>配合稅務法規，正式開立勞務報酬單時將通知補齊身分證件與匯款帳戶資料。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div v-if="activeTab === 'admin'" class="p-4 space-y-4">
+      <div class="flex space-x-1.5 overflow-x-auto pb-1">
+        <button @click="adminSubTab = 'users'" :class="['px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap', adminSubTab === 'users' ? 'bg-gray-800 text-white' : 'bg-white border']">會員審核 ({{ pendingUsers.length }})</button>
+        <button @click="adminSubTab = 'assign'" :class="['px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap', adminSubTab === 'assign' ? 'bg-gray-800 text-white' : 'bg-white border']">派發任務</button>
+        <button @click="adminSubTab = 'review'" :class="['px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap', adminSubTab === 'review' ? 'bg-gray-800 text-white' : 'bg-white border']">審核回報 ({{ submittedTasks.length }})</button>
+        <button @click="adminSubTab = 'payout'" :class="['px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap', adminSubTab === 'payout' ? 'bg-gray-800 text-white' : 'bg-white border']">請款撥款</button>
+      </div>
+      <div v-if="adminSubTab === 'users'" class="space-y-3">
+        <h3 class="text-sm font-bold">待審核新註冊會員</h3>
+        <div v-if="pendingUsers.length === 0" class="bg-white p-6 rounded-xl text-center text-xs text-gray-400">目前無待審核會員</div>
+        <div v-for="u in pendingUsers" :key="u.userId" class="bg-white p-4 rounded-xl shadow-sm border space-y-2">
+          <div class="flex justify-between"><span class="font-bold text-sm">{{ u.realName }} ({{ u.lineName }})</span><span class="text-xs text-emerald-600">報稅同意：{{ u.agreeTax }}</span></div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button @click="approveUser(u.userId, 'banned')" class="py-1.5 rounded-lg border border-red-300 text-red-600 text-xs font-bold">拒絕</button>
+            <button @click="approveUser(u.userId, 'need_sign')" class="py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">通過初審（開放簽約）</button>
+          </div>
+        </div>
+      </div>
+      <div v-if="adminSubTab === 'assign'" class="bg-white p-4 rounded-2xl shadow-sm border space-y-3">
+        <h3 class="text-sm font-bold">📤 指派任務給接案者</h3>
+        <select v-model="assignForm.targetUserId" @change="assignForm.accountId = ''" class="w-full border rounded-lg px-2.5 py-2 text-xs bg-white"><option value="">-- 請選擇已開通夥伴 --</option><option v-for="u in approvedUsers" :key="u.userId" :value="u.userId">{{ u.realName }} ({{ u.lineName }})</option></select>
+        <select v-model="assignForm.accountId" class="w-full border rounded-lg px-2.5 py-2 text-xs bg-white"><option value="">-- 請選擇執行帳號 --</option><option v-for="a in getUserAccounts(assignForm.targetUserId)" :key="a.accountId" :value="a.accountId">[{{ a.platform }}] {{ a.accountName }}</option></select>
+        <div class="grid grid-cols-2 gap-2"><input v-model="assignForm.storeName" type="text" placeholder="店家／案件名稱 *" class="border rounded-lg px-2.5 py-2 text-xs" /><input v-model="assignForm.reward" type="number" placeholder="金額 ($)" class="border rounded-lg px-2.5 py-2 text-xs" /></div>
+        <input v-model="assignForm.targetUrl" type="url" placeholder="目標網址" class="w-full border rounded-lg px-2.5 py-2 text-xs" />
+        <textarea v-model="assignForm.commentText" rows="3" placeholder="指定評論／留言內容" class="w-full border rounded-lg px-2.5 py-2 text-xs"></textarea>
+        <input v-model="assignForm.deadline" type="text" placeholder="回報期限" class="w-full border rounded-lg px-2.5 py-2 text-xs" />
+        <button @click="submitAssignTask" class="w-full bg-emerald-600 text-white font-bold py-2.5 rounded-xl text-xs shadow">確認派發任務</button>
+        <div v-if="lastNotifyText" class="bg-amber-50 border border-amber-200 p-3 rounded-xl space-y-2"><p class="text-xs font-bold text-amber-800">✅ 派單成功！複製下方訊息傳給對方：</p><p class="text-xs bg-white p-2 rounded border">{{ lastNotifyText }}</p><button @click="copyText(lastNotifyText)" class="w-full bg-amber-500 text-white font-bold py-1.5 rounded-lg text-xs">一鍵複製通知文案</button></div>
+      </div>
+      <div v-if="adminSubTab === 'review'" class="space-y-3">
+        <h3 class="text-sm font-bold">待審核回報任務</h3>
+        <div v-if="submittedTasks.length === 0" class="bg-white p-6 rounded-xl text-center text-xs text-gray-400">目前沒有待審核回報</div>
+        <div v-for="t in submittedTasks" :key="t.taskId" class="bg-white p-4 rounded-xl shadow-sm border space-y-2">
+          <div class="flex justify-between text-xs"><span class="font-bold">{{ t.storeName }} (${{ t.reward }})</span><span class="text-emerald-600 font-bold">{{ getUserName(t.userId) }}</span></div>
+          <a :href="t.proofUrl" target="_blank" class="block text-xs text-blue-600 underline break-all">查看回報連結：{{ t.proofUrl }}</a>
+          <input v-model="t.tempRejectReason" type="text" placeholder="若要退回請填寫原因" class="w-full border rounded-lg px-2.5 py-1.5 text-xs" />
+          <div class="grid grid-cols-2 gap-2"><button @click="reviewTask(t.taskId, 'rejected', t.tempRejectReason)" class="py-1.5 rounded-lg border border-red-300 text-red-600 text-xs font-bold">退回修改</button><button @click="reviewTask(t.taskId, 'approved', '')" class="py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">審核通過</button></div>
+        </div>
+      </div>
+      <div v-if="adminSubTab === 'payout'" class="space-y-3">
+        <h3 class="text-sm font-bold">申請請款名單</h3>
+        <div v-if="claimingSummary.length === 0" class="bg-white p-6 rounded-xl text-center text-xs text-gray-400">目前無請款申請</div>
+        <div v-for="item in claimingSummary" :key="item.userId" class="bg-white p-4 rounded-xl shadow-sm border flex justify-between items-center">
+          <div><p class="text-sm font-bold">{{ item.realName }} ({{ item.lineName }})</p><p class="text-xs text-emerald-600 font-bold">申請金額：${{ item.total }}（共 {{ item.count }} 筆）</p></div>
+          <button @click="confirmPayout(item.userId)" class="bg-emerald-600 text-white text-xs font-bold px-3 py-2 rounded-lg shadow">標記已撥款</button>
+        </div>
+      </div>
+    </div>
+
+    <nav v-if="activeTab !== 'admin'" class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t flex justify-around py-2 z-30">
+      <button @click="activeTab = 'home'" :class="['flex flex-col items-center text-[11px]', activeTab === 'home' ? 'text-emerald-600 font-bold' : 'text-gray-400']"><span class="text-lg">📢</span>公告板</button>
+      <button @click="activeTab = 'assign'" :class="['flex flex-col items-center text-[11px] relative', activeTab === 'assign' ? 'text-emerald-600 font-bold' : 'text-gray-400']"><span v-if="pendingAcceptCount > 0" class="absolute -top-1 right-1 bg-red-500 text-white text-[10px] font-bold px-1.5 rounded-full">{{ pendingAcceptCount }}</span><span class="text-lg">📩</span>新派單</button>
+      <button @click="activeTab = 'tasks'" :class="['flex flex-col items-center text-[11px] relative', activeTab === 'tasks' ? 'text-emerald-600 font-bold' : 'text-gray-400']"><span v-if="activeTaskCount > 0" class="absolute -top-1 right-1 bg-red-500 text-white text-[10px] font-bold px-1.5 rounded-full">{{ activeTaskCount }}</span><span class="text-lg">📝</span>我的任務</button>
+      <button @click="activeTab = 'accounting'" :class="['flex flex-col items-center text-[11px]', activeTab === 'accounting' ? 'text-emerald-600 font-bold' : 'text-gray-400']"><span class="text-lg">💰</span>我的結帳</button>
+      <button @click="activeTab = 'profile'" :class="['flex flex-col items-center text-[11px]', activeTab === 'profile' ? 'text-emerald-600 font-bold' : 'text-gray-400']"><span class="text-lg">👤</span>帳號/手冊</button>
+    </nav>
+  </div>
+</div>
+<script>
+const LIFF_ID = "2013320498-svy0Vzcm";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbzlqMJOLqhqDwuz7R3EOFhlZQ_YmsDVMDdgKYI1FJwfMTIht3Pw-NJ7yLRth6srgO2MGw/exec
+";
+const { createApp } = Vue;
+createApp({
+  data() {
+    return {
+      loading: true, loadingText: "連線至西瓜系統中...", errorMsg: "",
+      profile: { userId: "", displayName: "", pictureUrl: "" },
+      authStatus: "", user: null, accounts: [], tasks: [], announcements: [],
+      activeTab: "home", taskFilter: "active", showAddAccount: false,
+      regForm: { realName: "", platform: "Google Maps", accountName: "", profileUrl: "", regions: "", agreeTax: false },
+      newAcc: { platform: "Google Maps", accountName: "", profileUrl: "", regions: "" },
+      adminSubTab: "users", adminData: { users: [], accounts: [], tasks: [] },
+      assignForm: { targetUserId: "", accountId: "", platform: "", storeName: "", targetUrl: "", commentText: "", reward: 50, deadline: "" },
+      lastNotifyText: "", isDrawing: false
+    };
+  },
+  computed: {
+    pendingAcceptTasks() { return this.tasks.filter(t => t.status === "pending_accept"); },
+    pendingAcceptCount() { return this.pendingAcceptTasks.length; },
+    rejectedCount() { return this.tasks.filter(t => t.status === "rejected").length; },
+    activeTaskCount() { return this.tasks.filter(t => t.status === "assigned" || t.status === "rejected").length; },
+    pendingTaskCount() { return this.pendingAcceptCount + this.activeTaskCount; },
+    filteredTasks() {
+      if (this.taskFilter === "active") return this.tasks.filter(t => t.status === "assigned" || t.status === "rejected").sort((a, b) => (a.status === "rejected" ? -1 : 1));
+      return this.tasks.filter(t => t.status === this.taskFilter);
+    },
+    approvedTasks() { return this.tasks.filter(t => t.status === "approved"); },
+    unclaimedAmount() { return this.approvedTasks.filter(t => t.payoutStatus === "unclaimed").reduce((s, t) => s + Number(t.reward || 0), 0); },
+    claimingAmount() { return this.approvedTasks.filter(t => t.payoutStatus === "claiming").reduce((s, t) => s + Number(t.reward || 0), 0); },
+    paidAmount() { return this.approvedTasks.filter(t => t.payoutStatus === "paid").reduce((s, t) => s + Number(t.reward || 0), 0); },
+    pendingUsers() { return this.adminData.users.filter(u => u.status === "pending"); },
+    approvedUsers() { return this.adminData.users.filter(u => u.status === "approved" || u.role === "admin"); },
+    submittedTasks() { return this.adminData.tasks.filter(t => t.status === "submitted"); },
+    claimingSummary() {
+      const map = {};
+      this.adminData.tasks.filter(t => t.payoutStatus === "claiming").forEach(t => {
+        if (!map[t.userId]) { const u = this.adminData.users.find(x => x.userId === t.userId) || {}; map[t.userId] = { userId: t.userId, realName: u.realName || "未知", lineName: u.lineName || "", total: 0, count: 0 }; }
+        map[t.userId].total += Number(t.reward || 0); map[t.userId].count += 1;
+      });
+      return Object.values(map);
+    }
+  },
+  async mounted() {
+    try {
+      await liff.init({ liffId: LIFF_ID });
+      if (!liff.isLoggedIn()) { liff.login(); return; }
+      this.profile = await liff.getProfile();
+      await this.initApp();
+    } catch (err) {
+      this.loadingText = "連線發生錯誤，請確認 LINE Login 頻道已切換為 Published";
+      this.errorMsg = err.message || String(err);
+    }
+  },
+  methods: {
+    async initApp() {
+      try {
+        this.loading = true;
+        const res = await fetch(`${GAS_URL}?action=init&userId=${encodeURIComponent(this.profile.userId)}`);
+        const data = await res.json();
+        this.authStatus = data.status; this.user = data.user || null; this.accounts = data.accounts || [];
+        this.tasks = (data.tasks || []).map(t => ({ ...t, tempProof: t.proofUrl || "" }));
+        this.announcements = data.announcements || []; this.loading = false;
+        if (this.authStatus === "need_sign") this.$nextTick(() => this.setupCanvas());
+        if (this.user && this.user.role === "admin") this.loadAdminData();
+      } catch (e) { this.loadingText = "讀取資料庫失敗"; this.errorMsg = e.message; }
+    },
+    async postApi(payload) { this.loading = true; const res = await fetch(GAS_URL, { method: "POST", body: JSON.stringify(payload) }); const r = await res.json(); this.loading = false; return r; },
+    async submitRegister() {
+      if (!this.regForm.realName.trim() || !this.regForm.accountName.trim()) return alert("請填寫真實姓名與帳號名稱！");
+      if (!this.regForm.agreeTax) return alert("請勾選同意配合後續稅務申報與勞報單規範！");
+      const res = await this.postApi({ action: "register", userId: this.profile.userId, lineName: this.profile.displayName, realName: this.regForm.realName.trim(), agreeTax: true, firstAccount: { platform: this.regForm.platform, accountName: this.regForm.accountName.trim(), profileUrl: this.regForm.profileUrl.trim(), regions: this.regForm.regions.trim() } });
+      if (res.success) { alert("註冊申請已送出，請等候管理員審核！"); await this.initApp(); }
+    },
+    setupCanvas() {
+      const canvas = this.$refs.sigCanvas; if (!canvas) return; const ctx = canvas.getContext("2d"); ctx.lineWidth = 2.5; ctx.lineCap = "round"; ctx.strokeStyle = "#111827";
+      const getPos = (e) => { const rect = canvas.getBoundingClientRect(); const cx = e.touches ? e.touches[0].clientX : e.clientX; const cy = e.touches ? e.touches[0].clientY : e.clientY; return { x: (cx - rect.left) * (canvas.width / rect.width), y: (cy - rect.top) * (canvas.height / rect.height) }; };
+      const start = (e) => { this.isDrawing = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+      const move = (e) => { if (!this.isDrawing) return; e.preventDefault(); const p = getPos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
+      const end = () => { this.isDrawing = false; };
+      canvas.addEventListener("mousedown", start); canvas.addEventListener("mousemove", move); canvas.addEventListener("mouseup", end);
+      canvas.addEventListener("touchstart", start, { passive: false }); canvas.addEventListener("touchmove", move, { passive: false }); canvas.addEventListener("touchend", end);
+    },
+    clearCanvas() { const c = this.$refs.sigCanvas; c.getContext("2d").clearRect(0, 0, c.width, c.height); },
+    async submitSignature() {
+      const signatureBase64 = this.$refs.sigCanvas.toDataURL("image/png");
+      const res = await this.postApi({ action: "signContract", userId: this.profile.userId, realName: this.user.realName, signatureBase64 });
+      if (res.success) { alert("合約簽署完成！歡迎正式開始接案！"); await this.initApp(); }
+    },
+    async submitNewAccount() {
+      if (!this.newAcc.accountName.trim()) return alert("請輸入帳號名稱");
+      const res = await this.postApi({ action: "addAccount", userId: this.profile.userId, ...this.newAcc });
+      if (res.success) { this.showAddAccount = false; this.newAcc = { platform: "Google Maps", accountName: "", profileUrl: "", regions: "" }; await this.initApp(); }
+    },
+    async handleToggleAccount(acc) { await this.postApi({ action: "toggleAccount", userId: this.profile.userId, accountId: acc.accountId, canTakeTask: String(acc.canTakeTask) !== "true" }); await this.initApp(); },
+    async changeTaskStatus(taskId, status) { await this.postApi({ action: "updateTaskStatus", taskId, status }); await this.initApp(); },
+    async submitTaskProof(t) {
+      if (!t.tempProof || !t.tempProof.trim()) return alert("請貼上完成網址或截圖連結！");
+      await this.postApi({ action: "updateTaskStatus", taskId: t.taskId, status: "submitted", proofUrl: t.tempProof.trim() });
+      alert("回報已送出，請等候審核！"); await this.initApp();
+    },
+    async handleRequestPayout() {
+      if (!confirm(`確定要申請請款 $${this.unclaimedAmount} 嗎？`)) return;
+      const res = await this.postApi({ action: "requestPayout", userId: this.profile.userId });
+      if (res.success) { alert("請款申請已送出！"); await this.initApp(); }
+    },
+    getAccountName(accId) { const a = this.accounts.find(x => x.accountId === accId) || this.adminData.accounts.find(x => x.accountId === accId); return a ? `${a.platform} - ${a.accountName}` : accId; },
+    statusLabel(s) { return { assigned: "進行中", submitted: "已回報待審核", approved: "審核通過", rejected: "已退回" }[s] || s; },
+    payoutLabel(p) { return { unclaimed: "未申請", claiming: "請款中", paid: "已支付" }[p] || p; },
+    copyText(text) { navigator.clipboard.writeText(text).then(() => alert("已複製到剪貼簿！")); },
+    async loadAdminData() { const res = await fetch(`${GAS_URL}?action=adminData&userId=${encodeURIComponent(this.profile.userId)}`); this.adminData = await res.json(); },
+    getUserAccounts(uid) { return this.adminData.accounts.filter(a => a.userId === uid); },
+    getUserName(uid) { const u = this.adminData.users.find(x => x.userId === uid); return u ? u.realName : uid; },
+    async approveUser(targetUserId, status) { await this.postApi({ action: "adminApproveUser", adminId: this.profile.userId, targetUserId, status }); await this.loadAdminData(); },
+    async submitAssignTask() {
+      if (!this.assignForm.targetUserId || !this.assignForm.accountId || !this.assignForm.storeName) return alert("請完整選擇夥伴、帳號與店家！");
+      const acc = this.adminData.accounts.find(a => a.accountId === this.assignForm.accountId);
+      const targetUser = this.adminData.users.find(u => u.userId === this.assignForm.targetUserId);
+      const res = await this.postApi({ action: "adminAssignTask", adminId: this.profile.userId, ...this.assignForm, platform: acc ? acc.platform : "Google Maps" });
+      if (res.success) { this.lastNotifyText = `@${targetUser.lineName || targetUser.realName} 已派發新任務【${this.assignForm.storeName}】（指定帳號：${acc.accountName}），請打開西瓜任務系統「新派單」確認接單喔！`; this.assignForm.storeName = ""; this.assignForm.targetUrl = ""; this.assignForm.commentText = ""; await this.loadAdminData(); }
+    },
+    async reviewTask(taskId, status, rejectReason) {
+      if (status === "rejected" && !rejectReason) return alert("退回任務請填寫退回原因！");
+      await this.postApi({ action: "adminReviewTask", adminId: this.profile.userId, taskId, status, rejectReason });
+      await this.loadAdminData();
+    },
+    async confirmPayout(targetUserId) {
+      if (!confirm("確認已匯款並標記為「已支付」？")) return;
+      await this.postApi({ action: "adminConfirmPayout", adminId: this.profile.userId, targetUserId });
+      await this.loadAdminData();
+    }
+  }
+}).mount("#app");
+</script>
+</body>
+</html>
